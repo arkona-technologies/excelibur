@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import xlsx from 'node-xlsx';
 import { parse_rows, parse_csv } from '../build/csv.js';
-import { parse_workbook_buffer } from '../build/core/workbook.js';
+import { parse_workbook_buffer, workbook_ip_reference_warnings } from '../build/core/workbook.js';
 import { SenderConfig, ReceiverConfig, ProcessingChainConfig, refine_config } from '../build/zod_types.js';
 
 const header = ['id','label','stream_type','primary_destination_address','primary_destination_port','secondary_destination_address','secondary_destination_port','payload_type','vlan_id','channel_count','p_time','bit_depth'];
@@ -19,6 +19,40 @@ test('blank channel counts default to 16; labels retain commas, quotes and newli
   assert.equal(config.tx_config.length,1);
   assert.equal(config.tx_config[0].label,input[1]);
   assert.equal(config.tx_config[0].channel_count,16);
+});
+
+test('blank TX payload type defaults to 96 and explicit values are preserved', () => {
+  const blank = [...row];
+  blank[7] = null;
+  const explicit = [...row];
+  explicit[7] = 97;
+  const config = parse_workbook_buffer(workbook([blank, explicit]));
+  assert.deepEqual(config.tx_config.map(tx => tx.payload_type), [96, 97]);
+});
+
+test('workbook rejects blank IDs on populated rows and accepts explicit zero', () => {
+  const missingId = [...row];
+  missingId[0] = null;
+  assert.throws(() => parse_workbook_buffer(workbook([missingId])), /TX row 2, id/);
+  assert.equal(parse_workbook_buffer(workbook([row])).tx_config[0].id, 0);
+
+  const input = xlsx.build([
+    { name: 'PROC', data: [
+      ['name', 'source_type', 'source_id', 'output_type', 'output_id'],
+      ['Route', 'IP-VIDEO', null, 'SDI', null],
+    ] },
+    { name: 'TX', data: [header] },
+    { name: 'RX', data: [
+      ['id', 'label', 'stream_type', 'uhd'],
+      [null, 'Video', '2110-20', false],
+    ] },
+  ]);
+  assert.throws(() => parse_workbook_buffer(input), error => {
+    assert.match(error.message, /PROC row 2, source_id/);
+    assert.match(error.message, /PROC row 2, output_id/);
+    assert.match(error.message, /RX row 2, id/);
+    return true;
+  });
 });
 
 test('quoted CSV preserves special characters and rejects malformed quotes', () => {
@@ -76,6 +110,22 @@ const processor = overrides => ProcessingChainConfig.parse({
   output_type:'SDI', output_id:0, ...overrides,
 });
 
+test('PROC IP reference warnings distinguish audio and video IDs', () => {
+  const config = {
+    processors_config: [
+      processor({name:'CC3D 01', source_id:37, output_type:'IP-VIDEO', output_id:2}),
+    ],
+    rx_config: [{id:37, stream_type:'2110-30'}, {id:0, stream_type:'2110-20'}],
+    tx_config: [{id:2, stream_type:'2110-40'}],
+  };
+  const [rx, tx] = workbook_ip_reference_warnings(config);
+  assert.match(rx, /PROC "CC3D 01", source_id: IP-VIDEO ID 37.*video IDs: 0.*ID 37 belongs to audio/);
+  assert.match(tx, /output_id: IP-VIDEO ID 2.*video IDs: none/);
+  config.processors_config[0].source_id = 0;
+  config.tx_config.push({id:2, stream_type:'2110-20'});
+  assert.deepEqual(workbook_ip_reference_warnings(config), []);
+});
+
 test('processor frame sync is required only for SDI video and shared inputs cannot conflict', () => {
   assert.throws(()=>refine_config([processor({source_type:'SDI'})]),/framesync_mode is required/);
   assert.throws(()=>refine_config([processor({framesync_mode:'FramePhaser'})]),/must be blank/);
@@ -84,6 +134,20 @@ test('processor frame sync is required only for SDI video and shared inputs cann
     processor({source_type:'SDI',framesync_mode:'FramePhaser'}),
     processor({name:'Other',source_type:'SDI',framesync_mode:'FrameSync_Black'}),
   ]),/conflicting framesync_mode/);
+});
+
+test('blank processor flow type follows IP output and explicit conflicts fail', () => {
+  const [audio, video, sdi] = refine_config([
+    processor({name:'', flow_type:null, source_type:'SDI', output_type:'IP-AUDIO', delay_audio_ms:20}),
+    processor({flow_type:null, output_type:'IP-VIDEO'}),
+    processor({flow_type:null}),
+  ]);
+  assert.equal(audio.flow_type, 'Audio');
+  assert.equal(audio.name, 'IP-AUDIO/0.Audio');
+  assert.equal(video.flow_type, 'Video');
+  assert.equal(sdi.flow_type, 'Video');
+  assert.throws(() => refine_config([processor({output_type:'IP-AUDIO'})]), /flow_type must be Audio or blank/);
+  assert.throws(() => refine_config([processor({flow_type:'Audio', output_type:'IP-VIDEO'})]), /flow_type must be Video or blank/);
 });
 
 test('processor delay units follow flow type and video units are mutually exclusive', () => {

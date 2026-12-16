@@ -12,6 +12,7 @@ import { apply_senders_config } from "../senders.js";
 import {
   load_csv_config_files,
   load_workbook_file,
+  workbook_ip_reference_warnings,
   WorkbookConfig,
 } from "./workbook.js";
 import { ensure_supported_release } from "./card.js";
@@ -21,33 +22,50 @@ export async function apply_workbook_config(
   vm: VAPI.AT1130.Root,
   config: WorkbookConfig,
   progress?: ProgressReporter | null,
+  on_log?: ((message: string) => void) | null,
 ) {
   if (!config.processors_config.length && !config.tx_config.length && !config.rx_config.length) {
     throw new Error("Workbook contains no configuration rows; refusing to clear the card");
   }
-  const release = await ensure_supported_release(vm);
-  progress?.(12, `release ${release}`);
-  await ensure_installed_sdk_matches_release(release);
-  progress?.(15, "sdk verified");
-  await validate_network_config(vm, config.tx_config, config.rx_config);
-  await base(vm);
-  progress?.(20, "base setup");
-  await setup_processing_chains(
-    vm,
-    config.processors_config,
-    create_step_progress_reporter(progress ?? null, 20, 70),
-  );
-  await apply_senders_config(
-    vm,
-    config.tx_config,
-    create_step_progress_reporter(progress ?? null, 70, 85),
-  );
-  await apply_receivers_config(
-    vm,
-    config.rx_config,
-    create_step_progress_reporter(progress ?? null, 85, 95),
-  );
-  progress?.(95, "configured");
+  for (const warning of workbook_ip_reference_warnings(config)) {
+    (on_log ?? console.warn)(warning);
+  }
+  let stage = "Card and SDK compatibility check";
+  let writes_started = false;
+  try {
+    const release = await ensure_supported_release(vm);
+    progress?.(12, `release ${release}`);
+    await ensure_installed_sdk_matches_release(release);
+    progress?.(15, "sdk verified");
+    stage = "Network preflight";
+    await validate_network_config(vm, config.tx_config, config.rx_config);
+    stage = "Base card setup";
+    writes_started = true;
+    await base(vm);
+    progress?.(20, "base setup");
+    stage = "PROC setup";
+    await setup_processing_chains(
+      vm, config.processors_config,
+      create_step_progress_reporter(progress ?? null, 20, 70),
+    );
+    stage = "TX setup";
+    await apply_senders_config(
+      vm, config.tx_config,
+      create_step_progress_reporter(progress ?? null, 70, 85),
+    );
+    stage = "RX setup";
+    await apply_receivers_config(
+      vm, config.rx_config,
+      create_step_progress_reporter(progress ?? null, 85, 95),
+    );
+    progress?.(95, "configured");
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    const state = writes_started
+      ? "Configuration may be partially applied."
+      : "Deployment stopped before writing card configuration.";
+    throw new Error(`${stage} failed: ${message}\n${state}`, { cause });
+  }
 }
 
 export async function apply_workbook_file_to_card(options: {
@@ -76,7 +94,7 @@ export async function apply_workbook_file_to_card(options: {
   )) as VAPI.AT1130.Root;
   try {
     progress?.(10, "connected");
-    await apply_workbook_config(vm, workbook, progress);
+    await apply_workbook_config(vm, workbook, progress, on_log);
   } finally {
     await close_connection(vm).catch(() => {});
   }
@@ -114,7 +132,7 @@ export async function apply_csv_configs_to_card(options: {
   )) as VAPI.AT1130.Root;
   try {
     progress?.(10, "connected");
-    await apply_workbook_config(vm, workbook, progress);
+    await apply_workbook_config(vm, workbook, progress, on_log);
   } finally {
     await close_connection(vm).catch(() => {});
   }

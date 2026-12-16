@@ -41,13 +41,15 @@ connector and IP resource IDs are zero-based AT300 indices.
 | `framesync_mode` | Required for `Video` rows whose source is `SDI`; it must be blank on every other row. Choices are `FramePhaser`, `FrameSync_Freeze`, and `FrameSync_Black`. Excelibur configures the native HBM SDI input frame synchronizer against genlock and de-embeds audio after frame sync. |
 | `lut_name` | Optional 3D LUT name for a video chain. Blank disables color correction. If the requested LUT cannot be applied, Excelibur attempts its configured fallback LUT. |
 | `delay_audio_ms` | Optional positive audio delay in milliseconds. Valid only for `Audio` rows. |
+| `audio_channel_count` | Audio processing channel count for delay and sample-rate conversion. Blank defaults to 16. The converter allocates capacity in multiples of 16. |
+| `samplerate_converter` | Enter `TRUE` to enable sample-rate conversion on an audio chain. Blank or `FALSE` leaves it off. |
 | `delay_video_frames` | Optional positive whole-frame DDR4 Replay delay. Valid only for `Video` rows and mutually exclusive with `delay_video_ms`. This is an additional buffered-frame count beyond Replay's inherent synchronization latency. |
 | `delay_video_ms` | Optional positive DDR4 Replay delay in milliseconds. Valid only for `Video` rows and mutually exclusive with `delay_video_frames`. It requests a minimum total Replay latency; the AT300 rounds the effective delay up to a video-frame boundary. |
 | `video_format` | Video bandwidth class: `1.5G`, `3G`, `6G`, or `12G`. Among other resource decisions, this sets the corresponding maximum-bandwidth constraint on DDR4 Replay delays. Replay delay memory includes blanking. |
 | `splitter_phase` | Optional splitter output phase. Excelibur selects the phase modulo four; when used, the splitter path currently takes precedence over LUT and delay processing on that row. |
 | `output_id` | Destination index selected by `output_type`, for example SDI output 0 or IP video transmitter 0. |
 | `output_type` | Destination resource: `IP-VIDEO`, `IP-AUDIO`, `SDI`, or `MADI`. It must be compatible with `flow_type`. |
-| `flow_type` | `Video` or `Audio`. This determines which sources, outputs, and delay columns are valid. |
+| `flow_type` | `Video` or `Audio`. For IP outputs, leave blank to infer the flow type from `output_type`, or enter the matching value. For other outputs, blank defaults to `Video`; specify `Audio` for audio routes such as SDI embedded audio. |
 
 If more than one video row references the same physical SDI input, all those
 rows must specify the same `framesync_mode` because frame sync belongs to the
@@ -75,8 +77,11 @@ media-clock information.
 | `primary_destination_port` | Primary UDP destination port. If an enabled destination has a blank port, Excelibur uses 9000. |
 | `secondary_destination_address` | Optional secondary destination IPv4 address for redundant transport. Blank disables the secondary leg. |
 | `secondary_destination_port` | Secondary UDP destination port; defaults to 9000 when the secondary destination is enabled and the port is blank. |
-| `payload_type` | RTP payload type written to each enabled network leg. |
+| `payload_type` | RTP payload type written to each enabled network leg. Blank defaults to `96`. |
 | `vlan_id` | VLAN used to select matching AT300 media interfaces. Blank means untagged. |
+| `channel_count` | Number of audio channels for `2110-30`. Blank defaults to `16`. |
+| `p_time` | Audio packet time for `2110-30`. Blank defaults to `p0_125` (0.125 ms). |
+| `bit_depth` | Audio sample format for `2110-30`. Blank defaults to `L24` (24-bit PCM). |
 
 ### `RX` — RTP Receivers
 

@@ -16,6 +16,32 @@ export type WorkbookConfig = {
   rx_config: z.infer<typeof ReceiverConfig>[];
 };
 
+export function workbook_ip_reference_warnings(config: WorkbookConfig): string[] {
+  const warnings: string[] = [];
+  for (const route of config.processors_config) {
+    const references = [
+      { type: route.source_type, id: route.source_id, field: "source_id", sheet: "RX", rows: config.rx_config },
+      { type: route.output_type, id: route.output_id, field: "output_id", sheet: "TX", rows: config.tx_config },
+    ];
+    for (const { type, id, field, sheet, rows } of references) {
+      if (type !== "IP-AUDIO" && type !== "IP-VIDEO") continue;
+      const audio = type === "IP-AUDIO";
+      const ids = new Set(rows.filter(row => (row.stream_type === "2110-30") === audio
+        && (sheet !== "TX" || row.stream_type !== "2110-40")).map(row => row.id));
+      if (ids.has(id)) continue;
+      const configured = [...ids].sort((a, b) => a - b).join(", ");
+      const opposite = rows.some(row => row.id === id && (row.stream_type === "2110-30") !== audio)
+        ? ` ${sheet} ID ${id} belongs to ${audio ? "video" : "audio"}.`
+        : "";
+      warnings.push(
+        `Warning: PROC "${route.name}", ${field}: ${type} ID ${id} is not listed in ${sheet}. ` +
+        `Configured ${sheet} ${audio ? "audio" : "video"} IDs: ${configured || "none"}.${opposite}`,
+      );
+    }
+  }
+  return warnings;
+}
+
 export function parse_workbook_buffer(excel: Buffer): WorkbookConfig {
   let raw_config: z.infer<typeof ProcessingChainConfig>[] = [];
   let tx_config: z.infer<typeof SenderConfig>[] = [];

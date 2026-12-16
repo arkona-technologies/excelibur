@@ -5,6 +5,7 @@ import { sender_interfaces, sender_interface_config } from "./core/network-confi
 import { SenderConfig } from "./zod_types.js";
 import assert from "assert";
 import { StepProgressReporter } from "./progress.js";
+import { allocate_rtp_resource } from "./core/rtp-allocation.js";
 
 export async function apply_senders_config(
   vm: VAPI.AT1130.Root,
@@ -26,7 +27,7 @@ export async function apply_senders_config(
       `[${vm.raw.identify()}] Applying sender-config @${conf.stream_type}/${conf.id} with label ${conf.label}`,
     );
     const interfaces = await sender_interfaces(vm, sender_interface_config(conf, config));
-    const get_transmitter = () => {
+    const get_transmitter = async () => {
       switch (conf.stream_type) {
         case "2110-20":
         case "2110-40":
@@ -44,7 +45,14 @@ export async function apply_senders_config(
           });
       }
     };
-    const tx = enforce_nonnull(await get_transmitter());
+    const audio = conf.stream_type === "2110-30";
+    const limits = vm.r_t_p_transmitter?.runtime_constants;
+    const tx = await allocate_rtp_resource(
+      get_transmitter, audio ? "audio transmitter" : "video transmitter",
+      conf.id, `TX "${conf.label}" (${conf.stream_type})`,
+      "Check that the TX id is supported and that transmitter capacity is available.",
+      audio ? limits?.num_audiotransmitters : limits?.num_videotransmitters,
+    );
     let session = await tx.generic.hosting_session.status.read();
     const needs_attachment = !session;
     if (!session) {

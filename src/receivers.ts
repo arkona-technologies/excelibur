@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ReceiverConfig } from "./zod_types.js";
 import { Duration, enforce, enforce_nonnull, Timestamp } from "vscript";
 import { receiver_interfaces } from "./core/network-config.js";
+import { allocate_rtp_resource, allocate_video_receiver } from "./core/rtp-allocation.js";
 import { lock_to_genlock } from "vutil/rtp_receiver.js";
 import { StepProgressReporter } from "./progress.js";
 
@@ -42,15 +43,19 @@ export async function apply_receivers_config(
         case "2042-20":
         case "2022-6":
         case "2110-22":
-          return vm.r_t_p_receiver?.video_receivers.create_row({
-            index: conf.id,
-            allow_reuse_row: true,
-          });
+          return allocate_video_receiver(
+            vm,
+            conf.id,
+            `RX "${conf.label}" (${conf.stream_type})`,
+            "Check that the RX id is supported by the card and that video receiver capacity is available.",
+          );
         case "2110-30":
-          return vm.r_t_p_receiver?.audio_receivers.create_row({
-            index: conf.id,
-            allow_reuse_row: true,
-          });
+          return allocate_rtp_resource(
+            () => vm.r_t_p_receiver?.audio_receivers.create_row({ index: conf.id, allow_reuse_row: true }),
+            "audio receiver", conf.id, `RX "${conf.label}" (${conf.stream_type})`,
+            "Check that the RX id is supported and that audio receiver capacity is available.",
+            vm.r_t_p_receiver?.runtime_constants?.max_audio_receivers,
+          );
       }
     };
     const rx = enforce_nonnull(await get_receiver());

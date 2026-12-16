@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### Spreadsheet template
+
+- Add a filterable Reference tab with field descriptions, blank-cell defaults, accepted values, and row-specific applicability. Document how PROC IP routes reference TX and RX IDs, how audio and video use separate ID spaces, and how ST 2110-40 shares its associated video ID.
+- Add Excel Notes to each PROC, TX, and RX header using the Reference descriptions. Document the RX audio capacity range of 1–80 channels and the fallback LUT `3-NBCU_HLG2SDR_DL_v1` used when selecting a named LUT fails.
+- Freeze row 1 on all four sheets and add Excel validation dropdowns to all 13 fixed-choice columns across PROC, TX, and RX.
+- Restore the optional ST 2110-30 TX columns `channel_count`, `p_time`, and `bit_depth`. Their defaults are 16 channels, `p0_125`, and `L24`.
+- Add PROC `audio_channel_count` and `samplerate_converter`. Audio processing defaults to 16 channels with sample-rate conversion off. The legacy PROC `channel_count` header still works, and `audio_channel_count` takes precedence when both have values.
+
+### Workbook defaults and validation
+
+- Default blank TX `payload_type` cells to 96. Explicit values take precedence.
+- Reject blank TX and RX `id` values and blank PROC `source_id` and `output_id` values on populated rows. Enter 0 explicitly for index 0.
+- Infer blank PROC `flow_type` as `Audio` for `IP-AUDIO` and `Video` for `IP-VIDEO`. Reject explicit values that conflict with those output types. Blank still defaults to `Video` for other outputs.
+
+### Deployment diagnostics
+
+- Log a preflight warning when a PROC IP source or output has no matching RX or TX row of the right media type. Include the requested ID, the configured IDs, and whether the same ID belongs to the opposite media type. These warnings allow deployment to continue.
+- Explain RTP allocation failures with the PROC route or TX/RX label, the requested ID, and the card-reported capacity when available.
+- Identify the failed deployment stage and tell the operator whether deployment stopped before configuration writes or the card may be partially configured.
+
 ## 2.9.3 — 2026-11-13
 
 - Add a spreadsheet template download button and bundle `Excelibur_Template.xlsx` with the desktop app; desktop users can save a copy through a native Save dialog.

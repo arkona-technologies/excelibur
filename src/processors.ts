@@ -10,6 +10,7 @@ import {
 } from "vscript";
 import assert from "assert";
 import { audio_ref, range, video_ref } from "vutil";
+import { allocate_rtp_resource, allocate_video_receiver } from "./core/rtp-allocation.js";
 import { ProcessingChainConfig, refine_config } from "./zod_types.js";
 import { lock_to_genlock } from "vutil/rtp_receiver.js";
 import { shorten_label, unique_by, unique_by_n } from "./utils.js";
@@ -220,10 +221,12 @@ async function prepare_video_tx(
   vm: VAPI.AT1130.Root,
 ) {
   for (const conf of rtp_video_outs) {
-    const tx = await vm.r_t_p_transmitter!.video_transmitters.create_row({
-      allow_reuse_row: true,
-      index: conf.output_id,
-    });
+    const tx = await allocate_rtp_resource(
+      () => vm.r_t_p_transmitter?.video_transmitters.create_row({ allow_reuse_row: true, index: conf.output_id }),
+      "video transmitter", conf.output_id, `PROC "${conf.name}" (output_id ${conf.output_id})`,
+      "Check that output_id matches a TX video ID. Audio IDs are separate.",
+      vm.r_t_p_transmitter?.runtime_constants?.num_videotransmitters,
+    );
     const maybe_session = await tx.generic.hosting_session.status.read();
     if (maybe_session) {
       await maybe_session.active.command.write(false);
@@ -261,11 +264,12 @@ async function prepare_audio_tx(
   vm: VAPI.AT1130.Root,
 ) {
   for (const conf of rtp_audio_outs) {
-    const tx = await vm.r_t_p_transmitter!.audio_transmitters.create_row({
-      allow_reuse_row: true,
-      index: conf.output_id,
-    });
-    // await tx.row_name.command.write(shorten_label(conf.name));
+    await allocate_rtp_resource(
+      () => vm.r_t_p_transmitter?.audio_transmitters.create_row({ allow_reuse_row: true, index: conf.output_id }),
+      "audio transmitter", conf.output_id, `PROC "${conf.name}" (output_id ${conf.output_id})`,
+      "Check that output_id matches a TX audio ID. Video IDs are separate.",
+      vm.r_t_p_transmitter?.runtime_constants?.num_audiotransmitters,
+    );
   }
 }
 
@@ -273,7 +277,6 @@ async function prepare_video_rx(
   rtp_video_ins: z.infer<typeof ProcessingChainConfig>[],
   vm: VAPI.AT1130.Root,
 ) {
-  enforce(!!vm.r_t_p_receiver);
   if (rtp_video_ins.length > 8) {
     await vm.r_t_p_receiver?.settings.buffer_sizes.command.write({
       ...(await vm.r_t_p_receiver.settings.buffer_sizes.status.read()),
@@ -281,10 +284,12 @@ async function prepare_video_rx(
     });
   }
   for (const conf of rtp_video_ins) {
-    const rx = await vm.r_t_p_receiver!.video_receivers.create_row({
-      allow_reuse_row: true,
-      index: conf.source_id,
-    });
+    const rx = await allocate_video_receiver(
+      vm,
+      conf.source_id,
+      `PROC "${conf.name}" (source_id ${conf.source_id})`,
+      "Check that source_id matches an RX video ID. Audio IDs are separate.",
+    );
     await rx.generic.initiate_readout_on.command.write("FirstStreamPresent");
     if (await rx.media_specific.capabilities.status.read()) continue;
     await rx.media_specific.capabilities.command
@@ -307,10 +312,12 @@ async function prepare_audio_rx(
   vm: VAPI.AT1130.Root,
 ) {
   for (const conf of rtp_audio_ins) {
-    const rx = await vm.r_t_p_receiver!.audio_receivers.create_row({
-      allow_reuse_row: true,
-      index: conf.source_id,
-    });
+    const rx = await allocate_rtp_resource(
+      () => vm.r_t_p_receiver?.audio_receivers.create_row({ allow_reuse_row: true, index: conf.source_id }),
+      "audio receiver", conf.source_id, `PROC "${conf.name}" (source_id ${conf.source_id})`,
+      "Check that source_id matches an RX audio ID. Video IDs are separate.",
+      vm.r_t_p_receiver?.runtime_constants?.max_audio_receivers,
+    );
     await rx.generic.initiate_readout_on.command.write("FirstStreamPresent");
     if (await rx.media_specific.capabilities.status.read()) continue;
     await rx.media_specific.capabilities.command
@@ -899,7 +906,7 @@ export async function setup_processing_chains(
     try {
       await setup_processing_chain(vm, conf);
     } catch (error) {
-      throw new Error(`Processing chain "${conf.name}" failed: ${error instanceof Error ? error.message : String(error)}. Configuration may be partially applied.`);
+      throw new Error(`Processing chain "${conf.name}" failed: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
     }
   }
 

@@ -12,6 +12,10 @@ export const StreamType = z.enum([
   "2110-22",
 ]);
 const blank_as_undefined = (value: unknown) => value == null || value === "" ? undefined : value;
+const required_id = z.preprocess(
+  blank_as_undefined,
+  z.coerce.number({ invalid_type_error: "ID must be a whole number" }).int(),
+);
 
 export const SwitchType = z.preprocess(blank_as_undefined,
   z.enum(["Patch", "MakeBeforeBreak", "BreakBeforeMake"]).default("Patch"));
@@ -56,14 +60,14 @@ export const FrameSyncMode = z.enum([
 export const AudioFormat = z.enum(["p0_125", ...VAPI.Audio.Enums.PacketTime]);
 export const BitFormat = z.enum(["L24", ...VAPI.Audio.Enums.Format]);
 export const SenderConfig = z.object({
-  id: z.coerce.number(),
+  id: required_id,
   label: z.string(),
   stream_type: StreamType,
   primary_destination_address: z.string().ip().nullable(),
   secondary_destination_address: z.string().ip().nullable(),
   primary_destination_port: z.coerce.number().int().nullable(),
   secondary_destination_port: z.coerce.number().int().nullable(),
-  payload_type: z.coerce.number().int(),
+  payload_type: z.preprocess(blank_as_undefined, z.coerce.number().int().default(96)),
   vlan_id: VLAN_ID,
   channel_count: ChannelCount,
   p_time: AudioFormat.nullable().default("p0_125"),
@@ -71,7 +75,7 @@ export const SenderConfig = z.object({
 });
 
 export const ReceiverConfig = z.object({
-  id: z.coerce.number(),
+  id: required_id,
   label: z.string(),
   stream_type: StreamType, // eh... but oh well
   sync: BooleanText,
@@ -127,10 +131,10 @@ export const ProcessingChainConfig = z.object({
     .transform((maybe_str) => {
       return maybe_str ? maybe_str : "";
     }),
-  flow_type: z.preprocess(blank_as_undefined, z.enum(["Video", "Audio"]).default("Video")),
+  flow_type: z.preprocess(blank_as_undefined, z.enum(["Video", "Audio"]).optional()),
   source_type: SourceType,
   video_format: VideoFormat.nullable().default(null),
-  source_id: z.coerce.number().int("source_id needs to be an integer!"),
+  source_id: required_id,
   lut_name: z.string().nullable().default(null),
   framesync_mode: z.preprocess(
     blank_as_undefined,
@@ -148,8 +152,10 @@ export const ProcessingChainConfig = z.object({
   }),
   splitter_phase: z.coerce.number().int().nullable(),
   output_type: OutputType,
+  audio_channel_count: z.preprocess(blank_as_undefined, ChannelCount.optional()),
+  // Keep the old PROC header readable for existing configurations.
   channel_count: ChannelCount,
-  output_id: z.coerce.number().int("output_id needs to be an integer!"),
+  output_id: required_id,
 });
 
 export function refine_config(
@@ -158,8 +164,21 @@ export function refine_config(
   const sdi_framesync_modes = new Map<number, z.infer<typeof FrameSyncMode>>();
   const errors: string[] = [];
   for (const conf of configs) {
+    const output_flow_type =
+      conf.output_type === "IP-AUDIO" ? "Audio" :
+      conf.output_type === "IP-VIDEO" ? "Video" : undefined;
+    conf.flow_type ??= output_flow_type ?? "Video";
+    if (conf.audio_channel_count !== undefined) {
+      conf.channel_count = conf.audio_channel_count;
+    }
     if (conf.name === "") {
       conf.name = `${conf.output_type}/${conf.output_id}.${conf.flow_type}`;
+    }
+    if (output_flow_type && conf.flow_type !== output_flow_type) {
+      errors.push(
+        `Processing chain "${conf.name}": flow_type must be ${output_flow_type} or blank for ${conf.output_type} output.`,
+      );
+      continue;
     }
 
     const is_video = conf.flow_type === "Video";

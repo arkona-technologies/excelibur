@@ -51,3 +51,29 @@ test('resource allocation failure propagates with chain identity',async t=>{
   await assert.rejects(setup_processing_chains(vm,[{name:'Audio',source_type:'VOID',source_id:0,output_type:'IP-AUDIO',output_id:0,flow_type:'Audio'}],(...p)=>progress=p),/Processing chain "Audio" failed: no gain capacity/);
   assert.notEqual(progress[2],'processors complete');
 });
+
+test('video receiver allocation error explains the PROC source ID', async t => {
+  t.mock.method(console, 'log', () => {});
+  const cause = new Error('SDK create_row failed');
+  const vm = {
+    raw: { identify: () => 'mock' },
+    system: { io_board: { info: { type: { read: async () => null } } } },
+    r_t_p_receiver: {
+      runtime_constants: { max_video_receivers: 32 },
+      video_receivers: { create_row: async options => {
+        assert.deepEqual(options, { allow_reuse_row: true, index: 37 });
+        throw cause;
+      } },
+    },
+  };
+  await assert.rejects(setup_processing_chains(vm, [{
+    name: 'CC3D 01', source_type: 'IP-VIDEO', source_id: 37,
+    output_type: 'IP-VIDEO', output_id: 0, flow_type: 'Video',
+  }]), error => {
+    assert.match(error.message, /PROC "CC3D 01".*video receiver ID 37/);
+    assert.match(error.message, /maximum of 32 video receivers/);
+    assert.match(error.message, /source_id matches an RX video ID/);
+    assert.equal(error.cause, cause);
+    return true;
+  });
+});
