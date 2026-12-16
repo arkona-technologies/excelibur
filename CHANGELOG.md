@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.9.4 — 2026-12-16
 
 ### Spreadsheet template
 
